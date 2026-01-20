@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>ECE Attendance Tracker</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <style>
+    body { font-family: Arial; padding: 15px; background:#f4f6f8; }
+    h2, h3, h4 { text-align:center; }
+
+    input, button, select {
+      width: 100%;
+      padding: 10px;
+      margin: 6px 0;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: white;
+      margin-top: 10px;
+    }
+
+    th, td {
+      border: 1px solid #ccc;
+      padding: 6px;
+      text-align: center;
+    }
+
+    th {
+      background: #1976d2;
+      color: white;
+    }
+
+    .p { background:#4caf50; color:white; }
+    .a { background:#f44336; color:white; }
+
+    .safe { color: green; font-weight: bold; }
+    .danger { color: red; font-weight: bold; }
+
+    .box {
+      background: white;
+      padding: 15px;
+      border-radius: 8px;
+      margin-bottom: 15px;
+    }
+  </style>
+</head>
+
+<body>
+
+<h2>📘 ECE Attendance Tracker</h2>
+
+<!-- LOGIN -->
+<div id="login" class="box">
+  <h3>🔐 Student Login</h3>
+  <input id="roll" placeholder="Roll Number">
+  <input id="password" type="password" placeholder="Password">
+  <button onclick="login()">Login / Register</button>
+</div>
+
+<!-- APP -->
+<div id="app" style="display:none">
+
+  <div class="box">
+    <h3 id="user"></h3>
+    <button onclick="logout()">Logout</button>
+  </div>
+
+  <div class="box">
+    <h4>📊 All Subjects Attendance</h4>
+    <table>
+      <tr>
+        <th>Subject</th>
+        <th>Total</th>
+        <th>Present</th>
+        <th>Status</th>
+        <th>Mark</th>
+      </tr>
+      <tbody id="allSubjects"></tbody>
+    </table>
+  </div>
+
+  <div class="box">
+    <h4>🎯 Single Subject Attendance</h4>
+    <select id="subjectSelect" onchange="showSingleSubject()"></select>
+    <div id="singleResult"></div>
+  </div>
+
+</div>
+
+<!-- FIREBASE -->
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+
+<script>
+/* 🔥 REPLACE THESE WITH YOUR FIREBASE DETAILS */
+const firebaseConfig = {
+  apiKey: "YOUR_API_KEY",
+  authDomain: "YOUR_PROJECT.firebaseapp.com",
+  projectId: "YOUR_PROJECT_ID"
+};
+
+firebase.initializeApp(firebaseConfig);
+const auth = firebase.auth();
+const db = firebase.firestore();
+
+/* SUBJECT LIST */
+const subjects = [
+  "ECA","ADC","EMTL","LDICA","PTSP",
+  "GS Lab","ADC Lab","LDICA Lab","ECA Lab"
+];
+
+let currentRoll = "";
+
+/* LOGIN / REGISTER */
+function login() {
+  const roll = rollInput().value.trim();
+  const pass = passInput().value.trim();
+
+  if (!roll || !pass) {
+    alert("Enter Roll Number and Password");
+    return;
+  }
+
+  const email = roll + "@jntuh.edu";
+
+  auth.signInWithEmailAndPassword(email, pass)
+    .catch(() => auth.createUserWithEmailAndPassword(email, pass))
+    .then(() => initStudent(roll))
+    .catch(err => alert(err.message));
+}
+
+/* INITIALIZE STUDENT DATA */
+async function initStudent(roll) {
+  currentRoll = roll;
+  const ref = db.collection("students").doc(roll);
+  const snap = await ref.get();
+
+  if (!snap.exists) {
+    let data = {};
+    subjects.forEach(s => data[s] = { total: 0, present: 0 });
+    await ref.set({ roll: roll, subjects: data });
+  }
+
+  document.getElementById("login").style.display = "none";
+  document.getElementById("app").style.display = "block";
+  document.getElementById("user").innerText = "Roll Number: " + roll;
+
+  loadSubjects();
+  loadDropdown();
+}
+
+/* LOAD ALL SUBJECTS */
+async function loadSubjects() {
+  const ref = db.collection("students").doc(currentRoll);
+  const snap = await ref.get();
+  const data = snap.data().subjects;
+
+  const body = document.getElementById("allSubjects");
+  body.innerHTML = "";
+
+  for (let s in data) {
+    const t = data[s].total;
+    const p = data[s].present;
+    const pc = t ? ((p / t) * 100).toFixed(1) : 0;
+
+    let status = `<span class="safe">Safe</span>`;
+    if (pc < 75 && t > 0) {
+      const need = Math.ceil((0.75 * t - p) / 0.25);
+      status = `<span class="danger">Short by ${need}</span>`;
+    }
+
+    body.innerHTML += `
+      <tr>
+        <td>${s}</td>
+        <td>${t}</td>
+        <td>${p}</td>
+        <td>${pc}%<br>${status}</td>
+        <td>
+          <button class="p" onclick="mark('${s}',1)">P</button>
+          <button class="a" onclick="mark('${s}',0)">A</button>
+        </td>
+      </tr>`;
+  }
+}
+
+/* MARK ATTENDANCE */
+async function mark(sub, isPresent) {
+  const ref = db.collection("students").doc(currentRoll);
+  const snap = await ref.get();
+  let d = snap.data().subjects[sub];
+
+  d.total++;
+  if (isPresent) d.present++;
+
+  await ref.update({ [`subjects.${sub}`]: d });
+  loadSubjects();
+  showSingleSubject();
+}
+
+/* DROPDOWN */
+function loadDropdown() {
+  const sel = document.getElementById("subjectSelect");
+  sel.innerHTML = "";
+  subjects.forEach(s => {
+    sel.innerHTML += `<option value="${s}">${s}</option>`;
+  });
+}
+
+/* SINGLE SUBJECT VIEW */
+async function showSingleSubject() {
+  const sub = document.getElementById("subjectSelect").value;
+  const ref = db.collection("students").doc(currentRoll);
+  const snap = await ref.get();
+  const d = snap.data().subjects[sub];
+
+  const absent = d.total - d.present;
+  const pc = d.total ? ((d.present / d.total) * 100).toFixed(2) : 0;
+
+  let alertMsg = `<p class="safe">✅ Attendance Safe</p>`;
+  if (pc < 75 && d.total > 0) {
+    const need = Math.ceil((0.75 * d.total - d.present) / 0.25);
+    alertMsg = `<p class="danger">⚠ Attend ${need} more class(es) to reach 75%</p>`;
+  }
+
+  document.getElementById("singleResult").innerHTML = `
+    <p><b>Subject:</b> ${sub}</p>
+    <p>Total Classes: ${d.total}</p>
+    <p>Present: ${d.present}</p>
+    <p>Absent: ${absent}</p>
+    <p><b>Attendance: ${pc}%</b></p>
+    ${alertMsg}
+  `;
+}
+
+/* LOGOUT */
+function logout() {
+  auth.signOut();
+  location.reload();
+}
+
+function rollInput(){ return document.getElementById("roll"); }
+function passInput(){ return document.getElementById("password"); }
+</script>
+
+</body>
+</html>
